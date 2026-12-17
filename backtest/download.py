@@ -14,28 +14,25 @@ CACHE.mkdir(parents=True, exist_ok=True)
 
 SYMBOL = "BTCUSDT"
 MONTHS = [f"{y}-{m:02d}" for y in range(2023, 2027) for m in range(1, 13)]
-MONTHS = [m for m in MONTHS if m <= "2026-10"]
+MONTHS = [m for m in MONTHS if m <= "2026-11"]
+DAYS = [f"2026-12-{d:02d}" for d in range(1, 17)]
 
 COLS = ["ts", "open", "high", "low", "close", "volume"]
 
 
-def fetch(month: str) -> pd.DataFrame:
-    url = (
-        "https://data.binance.vision/data/spot/monthly/klines/"
-        f"{SYMBOL}/1m/{SYMBOL}-1m-{month}.zip"
-    )
+def fetch(url: str, label: str) -> pd.DataFrame:
     for attempt in range(4):
         try:
             r = requests.get(url, timeout=90)
             if r.status_code == 200:
                 break
             if r.status_code == 404:
-                raise FileNotFoundError(f"{month} not published")
+                raise FileNotFoundError(f"{label} not published")
             time.sleep(2 * (attempt + 1))
         except requests.RequestException:
             time.sleep(2 * (attempt + 1))
     else:
-        raise RuntimeError(f"failed to download {month}: {r.status_code}")
+        raise RuntimeError(f"failed to download {label}: {r.status_code}")
 
     z = zipfile.ZipFile(io.BytesIO(r.content))
     raw = z.read(z.namelist()[0])
@@ -50,15 +47,33 @@ def fetch(month: str) -> pd.DataFrame:
     return df.set_index("ts").sort_index()
 
 
+def save(df: pd.DataFrame, out: Path, label: str) -> None:
+    with out.open("wb") as fh:
+        pickle.dump(df, fh, protocol=5)
+    print(f"{label}: {len(df):>6} rows -> {out.name}", flush=True)
+
+
 def main() -> None:
     for month in MONTHS:
         out = CACHE / f"{SYMBOL}-1m-{month}.pkl"
         if out.exists():
             continue
-        df = fetch(month)
-        with out.open("wb") as fh:
-            pickle.dump(df, fh, protocol=5)
-        print(f"{month}: {len(df):>6} rows -> {out.name}", flush=True)
+        url = (
+            "https://data.binance.vision/data/spot/monthly/klines/"
+            f"{SYMBOL}/1m/{SYMBOL}-1m-{month}.zip"
+        )
+        save(fetch(url, month), out, month)
+
+    out = CACHE / f"{SYMBOL}-1m-2026-12.pkl"
+    if not out.exists():
+        frames = []
+        for day in DAYS:
+            url = (
+                "https://data.binance.vision/data/spot/daily/klines/"
+                f"{SYMBOL}/1m/{SYMBOL}-1m-{day}.zip"
+            )
+            frames.append(fetch(url, day))
+        save(pd.concat(frames).sort_index(), out, "2026-12-01..16")
 
 
 if __name__ == "__main__":
